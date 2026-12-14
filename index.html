@@ -2857,7 +2857,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       return;
     }
     if (hash && search && search.indexOf('r=') >= 0) {
-      try { root.history.replaceState(null, '', root.location.href.split('?')[0].split('#')[0] + hash); } catch (e) { /* ignore */ }
+      try { window.history.replaceState(null, '', window.location.href.split('?')[0].split('#')[0] + hash); } catch (e) { /* ignore */ }
     }
     if (hash === '#/results') {
       TK.Dashboard.render('results');

@@ -173,6 +173,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--surface-2); color: var(--muted); border: 1px solid var(--line);
   white-space: nowrap;
 }
+.chip svg { width: 14px; height: 14px; flex: none; }
 .chip-subject { background: var(--accent-50); border-color: #F0DDBB; color: #7A5212; }
 .chip-ok { background: var(--ok-50); border-color: #CBE5D8; color: var(--ok); }
 .chip-bad { background: var(--bad-50); border-color: #F0D2CE; color: var(--bad); }
@@ -1106,6 +1107,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     return String(root.location.href).split('#')[0];
   };
 
+  TK.resultLink = function (code) {
+    return TK.baseUrl().split('?')[0] + '?r=' + code;
+  };
+
   /* ---------------- UI helpers ---------------- */
   TK.toast = function (msg, kind) {
     if (typeof document === 'undefined') return;
@@ -1320,6 +1325,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     '</div></main>';
 
     root.document.getElementById('app').innerHTML = TK.layout({ active: 'tests', content: content });
+    root.document.title = 'Мои тесты — Тест-Класс';
     root.scrollTo(0, 0);
   }
 
@@ -1382,6 +1388,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     '</div></main>';
 
     root.document.getElementById('app').innerHTML = TK.layout({ active: 'results', content: content });
+    root.document.title = 'Результаты — Тест-Класс';
     root.scrollTo(0, 0);
   }
 
@@ -2314,6 +2321,34 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   }
 
   /* ---------------- Finish & result ---------------- */
+  function nativeShareAvailable() {
+    try {
+      return typeof root.navigator.share === 'function' &&
+        (root.navigator.maxTouchPoints > 0 || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches));
+    } catch (e) { return false; }
+  }
+
+  function withResultCode(cb) {
+    if (!S.result) return;
+    if (S.resultCode) { cb(S.resultCode); return; }
+    TK.encodeResult(S.result).then(function (code) { S.resultCode = code; cb(code); });
+  }
+
+  function fullShareText(code) {
+    var base = resultText(S.result).summary.replace(/\n*Код результата:\s*$/, '');
+    return base + '\nСсылка для преподавателя: ' + TK.resultLink(code) + '\n\nКод результата:\n' + code;
+  }
+
+  function vkShareUrl(code) {
+    var r = S.result;
+    var title = 'Результат теста «' + S.test.title + '»: ' + r.student + ', ' + r.percent + '%, оценка ' + r.grade;
+    return 'https://vk.com/share.php?url=' + encodeURIComponent(TK.resultLink(code)) + '&title=' + encodeURIComponent(title);
+  }
+
+  function maxShareUrl(code) {
+    return 'https://max.ru/:share?text=' + encodeURIComponent(fullShareText(code));
+  }
+
   function resultText(res) {
     var lines = [
       'Результат теста «' + S.test.title + '»',
@@ -2450,7 +2485,12 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           '</div>' +
         '</div>' +
         '<div class="result-actions">' +
-          '<button type="button" class="btn btn-primary" data-act="copy-result">' + TK.icon('copy') + 'Скопировать для преподавателя</button>' +
+          (nativeShareAvailable()
+            ? '<button type="button" class="btn btn-primary" data-act="share-result">' + TK.icon('send') + 'Поделиться</button>'
+            : '') +
+          '<a class="btn btn-ghost" data-share="vk" href="#" target="_blank" rel="noopener">ВКонтакте</a>' +
+          '<a class="btn btn-ghost" data-share="max" href="#" target="_blank" rel="noopener">MAX</a>' +
+          '<button type="button" class="btn ' + (nativeShareAvailable() ? 'btn-ghost' : 'btn-primary') + '" data-act="copy-result">' + TK.icon('copy') + 'Скопировать код</button>' +
           (t.email ? '<a class="btn btn-ghost" data-act="mail-result" href="#">' + TK.icon('mail') + 'Отправить на почту</a>' : '') +
           '<button type="button" class="btn btn-ghost" data-act="download-result">' + TK.icon('download') + 'Скачать</button>' +
           '<span class="spacer"></span>' +
@@ -2473,6 +2513,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       S.resultCode = code;
       var ta = el('#result-code');
       if (ta) ta.value = code;
+      var vk = el('[data-share="vk"]');
+      if (vk) vk.href = vkShareUrl(code);
+      var mx = el('[data-share="max"]');
+      if (mx) mx.href = maxShareUrl(code);
       var mail = el('[data-act="mail-result"]');
       if (mail) {
         var body = resultText(r).withCode(code);
@@ -2639,6 +2683,33 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   };
 
+  Acts['share-result'] = function () {
+    if (!S.result) return;
+    withResultCode(function (code) {
+      var text = fullShareText(code);
+      var share = root.navigator && root.navigator.share;
+      if (typeof share === 'function' && (root.navigator.maxTouchPoints > 0 || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches))) {
+        try {
+          var p = share.call(root.navigator, { title: 'Результат теста «' + S.test.title + '»', text: text });
+          if (p && typeof p.catch === 'function') {
+            p.catch(function (err) {
+              if (err && err.name === 'AbortError') return;
+              TK.copy(text).then(function (ok) {
+                TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось отправить результат', ok ? '' : 'bad');
+              });
+            });
+          }
+        } catch (e) {
+          TK.copy(text).then(function (ok) { TK.toast(ok ? 'Результат скопирован' : 'Не удалось отправить результат', ok ? '' : 'bad'); });
+        }
+      } else {
+        TK.copy(text).then(function (ok) {
+          TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать', ok ? '' : 'bad');
+        });
+      }
+    });
+  };
+
   Acts['copy-result'] = function () {
     var r = S.result;
     if (!r) return;
@@ -2686,6 +2757,85 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   };
 })(window);
 </script>
+  <script>(function (root) {
+  'use strict';
+  var TK = root.TK;
+  var Acts = TK.actions = TK.actions || {};
+  var current = null;
+
+  function app() { return root.document.getElementById('app'); }
+
+  function render(att, exists, added) {
+    var color = att.grade === 5 ? 'var(--ok)' : (att.grade === 2 ? 'var(--bad)' : 'var(--accent)');
+    var status = exists
+      ? '<span class="chip chip-ok">' + TK.icon('check') + ' ' + (added ? 'Результат добавлен' : 'Результат уже в таблице') + '</span>'
+      : '<button type="button" class="btn btn-primary" data-act="result-add">' + TK.icon('plus') + 'Добавить в результаты</button>';
+    var content = '<div class="student-shell"><div class="wrap-narrow">' +
+      '<div class="result-card">' +
+        '<div class="result-top">' +
+          '<div class="ring" style="--p:' + att.percent + ';--ring-color:' + color + '" role="img" aria-label="Результат ' + att.percent + ' процентов">' +
+            '<div class="ring-inner"><b>' + att.percent + '%</b><span>' + TK.fmtNum(att.score) + ' из ' + TK.fmtNum(att.max) + '</span></div>' +
+          '</div>' +
+          '<div class="result-info">' +
+            '<div class="eyebrow">Результат студента</div>' +
+            '<h1>' + TK.esc(att.testTitle) + '</h1>' +
+            '<p class="sub">' + TK.esc(att.student) + (att.group ? ' · ' + TK.esc(att.group) : '') + '</p>' +
+            '<div class="result-chips">' +
+              '<span class="chip">Оценка <b class="grade-badge" data-g="' + att.grade + '" style="margin-left:4px">' + att.grade + '</b></span>' +
+              '<span class="chip">Баллы: ' + TK.fmtNum(att.score) + ' из ' + TK.fmtNum(att.max) + '</span>' +
+              '<span class="chip">Время ' + TK.fmtDuration(att.durationSec) + '</span>' +
+              '<span class="chip">' + TK.fmtDate(att.finishedAt) + '</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="result-actions">' +
+          status +
+          '<a class="btn btn-ghost" href="#/results">' + TK.icon('chart') + 'К таблице результатов</a>' +
+          '<span class="spacer"></span>' +
+          '<a class="btn btn-quiet" href="#">Мои тесты</a>' +
+        '</div>' +
+      '</div>' +
+      '<p class="hint" style="text-align:center;margin-top:16px">Ссылка открывается без входа. После добавления попытка сохранится в этом браузере и появится в разделе «Результаты».</p>' +
+    '</div></div>';
+    app().innerHTML = TK.layout({ bare: true, content: content });
+    root.document.title = 'Результат — ' + att.testTitle;
+    root.scrollTo(0, 0);
+  }
+
+  function fatal(msg) {
+    app().innerHTML = TK.layout({
+      bare: true,
+      content: '<div class="fatal">' +
+        '<div class="empty-badge">' + TK.icon('alert') + '</div>' +
+        '<h2>Не удалось открыть результат</h2>' +
+        '<p>' + TK.esc(msg || 'Ссылка повреждена или скопирована не полностью. Попросите студента отправить её ещё раз.') + '</p>' +
+        '<p style="margin-top:10px"><a class="btn btn-primary" href="#/results">К результатам</a></p>' +
+      '</div>'
+    });
+    root.document.title = 'Результат не найден';
+  }
+
+  TK.Result = {
+    open: function (code) {
+      app().innerHTML = TK.layout({ bare: true, content: TK.loading('Проверяю результат…') });
+      TK.decodeResult(code).then(function (att) {
+        current = att;
+        var exists = TK.store.attempts().some(function (a) { return a.uid === att.uid; });
+        render(att, exists, false);
+      }).catch(function () {
+        fatal();
+      });
+    }
+  };
+
+  Acts['result-add'] = function () {
+    if (!current) return;
+    var added = TK.store.addAttempt(current);
+    TK.toast(added ? 'Результат добавлен: ' + current.student + ', ' + current.percent + '%' : 'Этот результат уже есть в таблице');
+    render(current, true, added);
+  };
+})(window);
+</script>
   <script>(function () {
   'use strict';
   var TK = window.TK;
@@ -2693,6 +2843,11 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   function route() {
     if (TK.Student) TK.Student.stop();
     var hash = window.location.hash || '';
+    var search = window.location.search || '';
+    if (search.indexOf('r=') >= 0 && hash === '' && TK.Result) {
+      var m = search.match(/[?&]r=([^&]+)/);
+      if (m) { TK.Result.open(decodeURIComponent(m[1])); return; }
+    }
     if (hash.indexOf('#t=') === 0) {
       TK.Student.start(hash.slice(3));
       return;
@@ -2700,6 +2855,9 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (hash.indexOf('#/edit/') === 0) {
       TK.Editor.open(decodeURIComponent(hash.slice(7)));
       return;
+    }
+    if (hash && search && search.indexOf('r=') >= 0) {
+      try { root.history.replaceState(null, '', root.location.href.split('?')[0].split('#')[0] + hash); } catch (e) { /* ignore */ }
     }
     if (hash === '#/results') {
       TK.Dashboard.render('results');
@@ -2713,6 +2871,15 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (closer) {
       var dlg = closer.closest('dialog');
       if (dlg) { e.preventDefault(); dlg.close(); return; }
+    }
+    var shareLink = e.target.closest('[data-share]');
+    if (shareLink) {
+      var href = shareLink.getAttribute('href');
+      if (!href || href === '#') {
+        e.preventDefault();
+        TK.toast('Готовлю ссылку — попробуйте ещё раз через секунду');
+      }
+      return;
     }
     var el = e.target.closest('[data-act]');
     if (!el) return;

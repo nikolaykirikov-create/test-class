@@ -2491,6 +2491,8 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           '<a class="btn btn-ghost" data-share="vk" href="#" target="_blank" rel="noopener">ВКонтакте</a>' +
           '<a class="btn btn-ghost" data-share="max" href="#" target="_blank" rel="noopener">MAX</a>' +
           '<button type="button" class="btn ' + (nativeShareAvailable() ? 'btn-ghost' : 'btn-primary') + '" data-act="copy-result">' + TK.icon('copy') + 'Скопировать код</button>' +
+          '<button type="button" class="btn btn-ghost" data-act="share-vk" title="Скопировать результат и открыть чаты ВКонтакте">ВКонтакте</button>' +
+          '<button type="button" class="btn btn-ghost" data-act="share-max" title="Отправить результат в MAX">MAX</button>' +
           (t.email ? '<a class="btn btn-ghost" data-act="mail-result" href="#">' + TK.icon('mail') + 'Отправить на почту</a>' : '') +
           '<button type="button" class="btn btn-ghost" data-act="download-result">' + TK.icon('download') + 'Скачать</button>' +
           '<span class="spacer"></span>' +
@@ -2500,11 +2502,11 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       '</div>' +
       '<div class="panel panel-pad" style="margin-top:16px">' +
         '<div class="field"><span class="field-label">Код результата</span>' +
-          '<p class="hint">Скопируйте и отправьте преподавателю. Код содержит только итог: тест, имя, баллы и время.</p>' +
+          '<p class="hint">Кнопки выше отправляют преподавателю ссылку на результат и код. Код содержит только итог: тест, имя, баллы и время.</p>' +
           '<details class="code-reveal"><summary>Показать код</summary><textarea class="code-box" id="result-code" readonly rows="3">готовим…</textarea></details>' +
         '</div>' +
       '</div>' +
-      '<p class="hint" style="text-align:center;margin-top:16px">Результат сохранён на этом устройстве. Чтобы он появился у преподавателя, отправьте код результата.</p>' +
+      '<p class="hint" style="text-align:center;margin-top:16px">Результат сохранён на этом устройстве. Чтобы он появился у преподавателя, отправьте его кнопками выше.</p>' +
     '</div></div>';
     app().innerHTML = TK.layout({ bare: true, content: content });
     root.document.title = 'Результат — ' + t.title;
@@ -2707,6 +2709,29 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать', ok ? '' : 'bad');
         });
       }
+    });
+  };
+
+  Acts['share-vk'] = function () {
+    if (!S.result) return;
+    try { root.open('https://vk.com/im', '_blank', 'noopener'); } catch (e) { /* ignore */ }
+    withResultCode(function (code) {
+      var text = resultText(S.result).withCode(code);
+      TK.copy(text).then(function (ok) {
+        TK.toast(ok ? 'Результат скопирован — вставьте его в чат ВКонтакте' : 'Открываю ВКонтакте — скопируйте код с экрана результата', ok ? '' : 'bad');
+      });
+    });
+  };
+
+  Acts['share-max'] = function () {
+    if (!S.result) return;
+    withResultCode(function (code) {
+      var text = resultText(S.result).withCode(code);
+      var url = 'https://max.ru/:share?text=' + encodeURIComponent(text);
+      try { root.open(url, '_blank', 'noopener'); } catch (e) { /* ignore */ }
+      TK.copy(text).then(function (ok) {
+        TK.toast(ok ? 'Открываю MAX — текст уже в буфере на случай, если чат не откроется' : 'Открываю MAX', ok ? '' : 'bad');
+      });
     });
   };
 

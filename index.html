@@ -2321,13 +2321,6 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   }
 
   /* ---------------- Finish & result ---------------- */
-  function nativeShareAvailable() {
-    try {
-      return typeof root.navigator.share === 'function' &&
-        (root.navigator.maxTouchPoints > 0 || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches));
-    } catch (e) { return false; }
-  }
-
   function withResultCode(cb) {
     if (!S.result) return;
     if (S.resultCode) { cb(S.resultCode); return; }
@@ -2337,16 +2330,6 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   function fullShareText(code) {
     var base = resultText(S.result).summary.replace(/\n*Код результата:\s*$/, '');
     return base + '\nСсылка для преподавателя: ' + TK.resultLink(code) + '\n\nКод результата:\n' + code;
-  }
-
-  function vkShareUrl(code) {
-    var r = S.result;
-    var title = 'Результат теста «' + S.test.title + '»: ' + r.student + ', ' + r.percent + '%, оценка ' + r.grade;
-    return 'https://vk.com/share.php?url=' + encodeURIComponent(TK.resultLink(code)) + '&title=' + encodeURIComponent(title);
-  }
-
-  function maxShareUrl(code) {
-    return 'https://max.ru/:share?text=' + encodeURIComponent(fullShareText(code));
   }
 
   function resultText(res) {
@@ -2485,14 +2468,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           '</div>' +
         '</div>' +
         '<div class="result-actions">' +
-          (nativeShareAvailable()
-            ? '<button type="button" class="btn btn-primary" data-act="share-result">' + TK.icon('send') + 'Поделиться</button>'
-            : '') +
-          '<a class="btn btn-ghost" data-share="vk" href="#" target="_blank" rel="noopener" title="Отправить результат во «ВКонтакте»">ВКонтакте</a>' +
-          '<a class="btn btn-ghost" data-share="max" href="#" target="_blank" rel="noopener" title="Отправить результат в MAX">MAX</a>' +
-          '<button type="button" class="btn ' + (nativeShareAvailable() ? 'btn-ghost' : 'btn-primary') + '" data-act="copy-result">' + TK.icon('copy') + 'Скопировать код</button>' +
-          (t.email ? '<a class="btn btn-ghost" data-act="mail-result" href="#">' + TK.icon('mail') + 'Отправить на почту</a>' : '') +
-          '<button type="button" class="btn btn-ghost" data-act="download-result">' + TK.icon('download') + 'Скачать</button>' +
+          '<button type="button" class="btn btn-primary" data-act="share-result">' + TK.icon('send') + 'Поделиться</button>' +
           '<span class="spacer"></span>' +
           '<button type="button" class="btn btn-quiet" data-act="retry">' + TK.icon('refresh') + 'Пройти заново</button>' +
         '</div>' +
@@ -2500,11 +2476,11 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       '</div>' +
       '<div class="panel panel-pad" style="margin-top:16px">' +
         '<div class="field"><span class="field-label">Код результата</span>' +
-          '<p class="hint">Кнопки выше отправляют преподавателю ссылку на результат и код. Код содержит только итог: тест, имя, баллы и время.</p>' +
+          '<p class="hint">Кнопка «Поделиться» отправит преподавателю результат, ссылку на него и код. Код содержит только итог: тест, имя, баллы и время.</p>' +
           '<details class="code-reveal"><summary>Показать код</summary><textarea class="code-box" id="result-code" readonly rows="3">готовим…</textarea></details>' +
         '</div>' +
       '</div>' +
-      '<p class="hint" style="text-align:center;margin-top:16px">Результат сохранён на этом устройстве. Чтобы он появился у преподавателя, отправьте его кнопками выше.</p>' +
+      '<p class="hint" style="text-align:center;margin-top:16px">Результат сохранён на этом устройстве. Чтобы он появился у преподавателя, нажмите «Поделиться».</p>' +
     '</div></div>';
     app().innerHTML = TK.layout({ bare: true, content: content });
     root.document.title = 'Результат — ' + t.title;
@@ -2513,17 +2489,6 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       S.resultCode = code;
       var ta = el('#result-code');
       if (ta) ta.value = code;
-      var vk = el('[data-share="vk"]');
-      if (vk) vk.href = vkShareUrl(code);
-      var mx = el('[data-share="max"]');
-      if (mx) mx.href = maxShareUrl(code);
-      var mail = el('[data-act="mail-result"]');
-      if (mail) {
-        var body = fullShareText(code);
-        mail.href = 'mailto:' + encodeURIComponent(t.email) +
-          '?subject=' + encodeURIComponent('Результат теста «' + t.title + '» — ' + r.student) +
-          '&body=' + encodeURIComponent(body);
-      }
     });
   }
 
@@ -2687,51 +2652,29 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (!S.result) return;
     withResultCode(function (code) {
       var text = fullShareText(code);
+      var title = 'Результат теста «' + S.test.title + '»';
+      var copyFallback = function () {
+        TK.copy(text).then(function (ok) {
+          TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать результат', ok ? '' : 'bad');
+        });
+      };
       var share = root.navigator && root.navigator.share;
-      if (typeof share === 'function' && (root.navigator.maxTouchPoints > 0 || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches))) {
+      if (typeof share === 'function') {
         try {
-          var p = share.call(root.navigator, { title: 'Результат теста «' + S.test.title + '»', text: text });
+          var p = share.call(root.navigator, { title: title, text: text });
           if (p && typeof p.catch === 'function') {
             p.catch(function (err) {
               if (err && err.name === 'AbortError') return;
-              TK.copy(text).then(function (ok) {
-                TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось отправить результат', ok ? '' : 'bad');
-              });
+              copyFallback();
             });
           }
         } catch (e) {
-          TK.copy(text).then(function (ok) { TK.toast(ok ? 'Результат скопирован' : 'Не удалось отправить результат', ok ? '' : 'bad'); });
+          copyFallback();
         }
       } else {
-        TK.copy(text).then(function (ok) {
-          TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать', ok ? '' : 'bad');
-        });
+        copyFallback();
       }
     });
-  };
-
-  Acts['copy-result'] = function () {
-    var r = S.result;
-    if (!r) return;
-    var out = function (code) {
-      TK.copy(fullShareText(code)).then(function (ok) {
-        TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать', ok ? '' : 'bad');
-      });
-    };
-    if (S.resultCode) out(S.resultCode);
-    else TK.encodeResult(r).then(function (code) { S.resultCode = code; out(code); });
-  };
-
-  Acts['download-result'] = function () {
-    var r = S.result;
-    if (!r) return;
-    var finish = function (code) {
-      var name = String(r.student || 'student').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-').replace(/^-|-$/g, '');
-      var body = code ? fullShareText(code) : resultText(r).withCode('');
-      TK.download('result-' + (name || 'student') + '.txt', body, 'text/plain;charset=utf-8');
-    };
-    if (S.resultCode) finish(S.resultCode);
-    else TK.encodeResult(r).then(function (code) { S.resultCode = code; finish(code); });
   };
 
   Acts['retry'] = function () {

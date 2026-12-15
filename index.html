@@ -2488,11 +2488,9 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           (nativeShareAvailable()
             ? '<button type="button" class="btn btn-primary" data-act="share-result">' + TK.icon('send') + 'Поделиться</button>'
             : '') +
-          '<a class="btn btn-ghost" data-share="vk" href="#" target="_blank" rel="noopener">ВКонтакте</a>' +
-          '<a class="btn btn-ghost" data-share="max" href="#" target="_blank" rel="noopener">MAX</a>' +
+          '<a class="btn btn-ghost" data-share="vk" href="#" target="_blank" rel="noopener" title="Отправить результат во «ВКонтакте»">ВКонтакте</a>' +
+          '<a class="btn btn-ghost" data-share="max" href="#" target="_blank" rel="noopener" title="Отправить результат в MAX">MAX</a>' +
           '<button type="button" class="btn ' + (nativeShareAvailable() ? 'btn-ghost' : 'btn-primary') + '" data-act="copy-result">' + TK.icon('copy') + 'Скопировать код</button>' +
-          '<button type="button" class="btn btn-ghost" data-act="share-vk" title="Скопировать результат и открыть чаты ВКонтакте">ВКонтакте</button>' +
-          '<button type="button" class="btn btn-ghost" data-act="share-max" title="Отправить результат в MAX">MAX</button>' +
           (t.email ? '<a class="btn btn-ghost" data-act="mail-result" href="#">' + TK.icon('mail') + 'Отправить на почту</a>' : '') +
           '<button type="button" class="btn btn-ghost" data-act="download-result">' + TK.icon('download') + 'Скачать</button>' +
           '<span class="spacer"></span>' +
@@ -2521,7 +2519,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       if (mx) mx.href = maxShareUrl(code);
       var mail = el('[data-act="mail-result"]');
       if (mail) {
-        var body = resultText(r).withCode(code);
+        var body = fullShareText(code);
         mail.href = 'mailto:' + encodeURIComponent(t.email) +
           '?subject=' + encodeURIComponent('Результат теста «' + t.title + '» — ' + r.student) +
           '&body=' + encodeURIComponent(body);
@@ -2712,34 +2710,11 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   };
 
-  Acts['share-vk'] = function () {
-    if (!S.result) return;
-    try { root.open('https://vk.com/im', '_blank', 'noopener'); } catch (e) { /* ignore */ }
-    withResultCode(function (code) {
-      var text = resultText(S.result).withCode(code);
-      TK.copy(text).then(function (ok) {
-        TK.toast(ok ? 'Результат скопирован — вставьте его в чат ВКонтакте' : 'Открываю ВКонтакте — скопируйте код с экрана результата', ok ? '' : 'bad');
-      });
-    });
-  };
-
-  Acts['share-max'] = function () {
-    if (!S.result) return;
-    withResultCode(function (code) {
-      var text = resultText(S.result).withCode(code);
-      var url = 'https://max.ru/:share?text=' + encodeURIComponent(text);
-      try { root.open(url, '_blank', 'noopener'); } catch (e) { /* ignore */ }
-      TK.copy(text).then(function (ok) {
-        TK.toast(ok ? 'Открываю MAX — текст уже в буфере на случай, если чат не откроется' : 'Открываю MAX', ok ? '' : 'bad');
-      });
-    });
-  };
-
   Acts['copy-result'] = function () {
     var r = S.result;
     if (!r) return;
     var out = function (code) {
-      TK.copy(resultText(r).withCode(code)).then(function (ok) {
+      TK.copy(fullShareText(code)).then(function (ok) {
         TK.toast(ok ? 'Результат скопирован — отправьте его преподавателю' : 'Не удалось скопировать', ok ? '' : 'bad');
       });
     };
@@ -2752,7 +2727,8 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (!r) return;
     var finish = function (code) {
       var name = String(r.student || 'student').toLowerCase().replace(/[^a-zа-яё0-9]+/gi, '-').replace(/^-|-$/g, '');
-      TK.download('result-' + (name || 'student') + '.txt', resultText(r).withCode(code || ''), 'text/plain;charset=utf-8');
+      var body = code ? fullShareText(code) : resultText(r).withCode('');
+      TK.download('result-' + (name || 'student') + '.txt', body, 'text/plain;charset=utf-8');
     };
     if (S.resultCode) finish(S.resultCode);
     else TK.encodeResult(r).then(function (code) { S.resultCode = code; finish(code); });

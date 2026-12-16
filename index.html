@@ -1512,8 +1512,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   }
 
   function siteBaseUrl() {
-    if (/^https?:$/i.test(root.location.protocol)) return root.location.origin + root.location.pathname;
-    return TK.baseUrl().split('?')[0].split('#')[0];
+    var u = TK.baseUrl().split('?')[0].split('#')[0];
+    if (!/^https?:/i.test(u)) return u;
+    if (!/\/$/.test(u)) u = u.replace(/[^/]*$/, '');
+    return u;
   }
 
   function githubPublish(test, cfg) {
@@ -2835,9 +2837,8 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     S.payload = '';
     S.mode = 'cover';
     app().innerHTML = TK.layout({ bare: true, content: TK.loading('Открываю тест…') });
-    var base = root.location.origin + root.location.pathname;
-    var dir = /\/$/.test(base) ? base : base + '/';
-    var url = dir + 't/' + encodeURIComponent(id) + '.json';
+    var pageUrl = root.location.href.split('?')[0].split('#')[0];
+    var url = new root.URL('t/' + encodeURIComponent(id) + '.json', pageUrl).href;
     root.fetch(url + '?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();

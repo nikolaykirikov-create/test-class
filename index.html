@@ -1459,7 +1459,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       method: 'POST',
       mode: 'cors',
       headers: { 'Accept': 'application/json' },
-      body: 'url=' + encodeURIComponent(link)
+      body: new root.URLSearchParams({ url: link }).toString()
     }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();

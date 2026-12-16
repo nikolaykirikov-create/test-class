@@ -1454,21 +1454,38 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   }
 
+  function fetchSpoo(link) {
+    return root.fetch('https://spoo.me/', {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'Accept': 'application/json' },
+      body: 'url=' + encodeURIComponent(link)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      var url = data && data.short_url ? String(data.short_url) : '';
+      url = url.replace(/^http:\/\//i, 'https://');
+      if (!/^https:\/\/\S+$/i.test(url)) throw new Error('ответ не похож на ссылку');
+      return url;
+    });
+  }
+
   function shortenUrl(link) {
     if (!/^https?:\/\//i.test(link) || typeof root.fetch !== 'function') {
       return Promise.resolve({ url: null, service: null, reason: 'сокращение недоступно в этом браузере' });
     }
     var enc = encodeURIComponent(link);
     var services = [];
-    if (enc.length <= 3800) services.push({ name: 'clck.ru', url: 'https://clck.ru/--?url=' + enc });
-    services.push({ name: 'da.gd', url: 'https://da.gd/s?url=' + enc });
+    if (enc.length <= 4090) services.push({ name: 'clck.ru', run: function () { return fetchShort('https://clck.ru/--?url=' + enc); } });
+    services.push({ name: 'spoo.me', run: function () { return fetchSpoo(link); } });
     var errors = [];
     var chain = Promise.resolve(null);
     services.forEach(function (svc) {
       chain = chain.then(function (found) {
         if (found) return found;
         return Promise.race([
-          fetchShort(svc.url).then(function (url) {
+          svc.run().then(function (url) {
             return { url: url, service: svc.name };
           }).catch(function (err) {
             errors.push(svc.name + ': ' + (err && err.message ? err.message : 'ошибка сети'));

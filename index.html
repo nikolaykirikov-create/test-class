@@ -1443,6 +1443,22 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     root.location.hash = '#/edit/' + el.getAttribute('data-id');
   };
 
+  function shortenUrl(link) {
+    if (!/^https?:\/\//i.test(link) || typeof root.fetch !== 'function') return Promise.resolve(null);
+    var api = 'https://clck.ru/--?url=' + encodeURIComponent(link);
+    var req = root.fetch(api, { method: 'GET', mode: 'cors', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.text();
+    }).then(function (txt) {
+      txt = String(txt || '').trim();
+      return /^https?:\/\/\S+$/i.test(txt) ? txt : null;
+    }).catch(function () { return null; });
+    return Promise.race([
+      req,
+      new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 6000); })
+    ]);
+  }
+
   Acts['link'] = function (el) {
     var test = TK.store.getTest(el.getAttribute('data-id'));
     if (!test) return;
@@ -1466,28 +1482,46 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
         TK.toast(ok ? 'Ссылка скопирована' : 'Не удалось скопировать — выделите ссылку вручную', ok ? '' : 'bad');
       });
     });
+    dlg.__link = '';
     TK.encodeTest(test).then(function (payload) {
-      var link = TK.baseUrl() + '#t=' + payload;
-      dlg.__link = link;
-      var minutes = Number(test.settings.minutes) || 0;
-      var text = 'Тест «' + test.title + '»\n' +
-        test.questions.length + ' ' + TK.plural(test.questions.length, ['вопрос', 'вопроса', 'вопросов']) + ' · ' +
-        TK.testTotal(test) + ' ' + TK.plural(TK.testTotal(test), ['балл', 'балла', 'баллов']) +
-        (minutes ? ' · ' + minutes + ' мин' : '') + '\n' + link;
+      var longLink = TK.baseUrl() + '#t=' + payload;
       var isFile = /^file:/i.test(root.location.protocol);
-      var long = link.length > 7000;
-      dlg.querySelector('.modal-body').innerHTML =
-        '<div class="field"><label for="lk-url">Ссылка на тест</label>' +
+      return (isFile ? Promise.resolve(null) : shortenUrl(longLink)).then(function (shortLink) {
+        var link = shortLink || longLink;
+        dlg.__link = link;
+        var minutes = Number(test.settings.minutes) || 0;
+        var text = 'Тест «' + test.title + '»\n' +
+          test.questions.length + ' ' + TK.plural(test.questions.length, ['вопрос', 'вопроса', 'вопросов']) + ' · ' +
+          TK.testTotal(test) + ' ' + TK.plural(TK.testTotal(test), ['балл', 'балла', 'баллов']) +
+          (minutes ? ' · ' + minutes + ' мин' : '') + '\n' + link;
+        var long = link.length > 1500 && !shortLink;
+        var body = '<div class="field"><label for="lk-url">' + (shortLink ? 'Короткая ссылка на тест' : 'Ссылка на тест') + '</label>' +
           '<div class="link-box"><input id="lk-url" class="input" readonly value="' + TK.esc(link) + '">' +
-          '<button type="button" class="btn btn-ghost" data-lk="copy" aria-label="Скопировать ссылку">' + TK.icon('copy') + '</button></div></div>' +
-        '<div class="link-preview" id="lk-text">' + TK.esc(text) + '</div>' +
-        '<p class="hint">Отправьте ссылку студентам любым способом — в чат, почту или на доску. Открывать её можно без регистрации.</p>' +
-        (isFile ? '<div class="editor-note">' + TK.icon('alert') + '<div>Сейчас страница открыта как локальный файл. Ссылка сработает только на этом компьютере. Чтобы студенты открывали тест удалённо, разместите файл <b>index.html</b> на любом статическом хостинге и откройте уже оттуда.</div></div>' : '') +
-        (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. Мессенджеры обычно справляются, но для больших тестов лучше использовать короткий домен или уменьшить число вопросов.</div></div>' : '') +
-        '<details class="code-reveal"><summary>Текст сообщения для студента</summary><textarea class="code-box" readonly rows="5">' + TK.esc(text) + '</textarea></details>';
-      var copyBtn = dlg.querySelector('[data-lk="copy"]');
-      copyBtn.disabled = false;
-      dlg.querySelector('#lk-url').addEventListener('focus', function () { this.select(); });
+          '<button type="button" class="btn btn-ghost" data-lk="copy" aria-label="Скопировать ссылку">' + TK.icon('copy') + '</button></div>';
+        if (shortLink) {
+          body += '<span class="hint">Ссылка сокращена через clck.ru и ведёт на эту же страницу с тестом.</span>';
+        } else if (!isFile) {
+          body += '<span class="hint">Сократить ссылку сейчас не удалось — можно использовать длинную ссылку или сократить её вручную на clck.ru.</span>';
+        }
+        body += '</div>' +
+          '<div class="link-preview" id="lk-text">' + TK.esc(text) + '</div>' +
+          '<p class="hint">Отправьте ссылку студентам любым способом — в чат, почту или на доску. Открывать её можно без регистрации.</p>' +
+          (isFile ? '<div class="editor-note">' + TK.icon('alert') + '<div>Сейчас страница открыта как локальный файл. Ссылка сработает только на этом компьютере. Чтобы студенты открывали тест удалённо, разместите файл <b>index.html</b> на любом статическом хостинге и откройте уже оттуда.</div></div>' : '') +
+          (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. В личном чате MAX помещается 999 символов, в общем — около 4000. Если сократить не удалось, отправьте ссылку в общий чат или сократите вручную.</div></div>' : '');
+        if (shortLink) {
+          body += '<details class="code-reveal"><summary>Длинная ссылка (запасной вариант)</summary>' +
+            '<textarea class="code-box" id="lk-long" readonly rows="4">' + TK.esc(longLink) + '</textarea>' +
+            '<p class="hint">Символов в длинной ссылке: ' + longLink.length + '</p></details>';
+        }
+        body += '<details class="code-reveal"><summary>Текст сообщения для студента</summary><textarea class="code-box" readonly rows="5">' + TK.esc(text) + '</textarea></details>';
+        dlg.querySelector('.modal-body').innerHTML = body;
+        var copyBtn = dlg.querySelector('[data-lk="copy"]');
+        copyBtn.disabled = false;
+        var inp = dlg.querySelector('#lk-url');
+        inp.addEventListener('focus', function () { this.select(); });
+        var longTa = dlg.querySelector('#lk-long');
+        if (longTa) longTa.addEventListener('focus', function () { this.select(); });
+      });
     }).catch(function (err) {
       dlg.querySelector('.modal-body').innerHTML = '<p>Не удалось собрать ссылку: ' + TK.esc(err.message) + '</p>';
     });

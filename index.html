@@ -1315,6 +1315,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       '<div class="toolbar">' +
         '<span class="hint">' + (TK.storageAvailable ? 'Тесты сохраняются в этом браузере.' : 'Хранилище недоступно: тесты живут до перезагрузки страницы.') + '</span>' +
         '<span class="spacer"></span>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-act="github-settings">' + TK.icon('link') + 'Короткие ссылки</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="import">' + TK.icon('upload') + 'Импорт теста</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="export-all">' + TK.icon('download') + 'Экспорт всех</button>' +
       '</div>' +
@@ -1471,6 +1472,76 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   }
 
+  /* ---------------- GitHub short links ---------------- */
+  var GH_KEY = 'tk.github.v1';
+
+  function ghRepoDefaults() {
+    var host = root.location.hostname || '';
+    var seg = String(root.location.pathname || '').split('/').filter(Boolean);
+    var isGh = /\.github\.io$/i.test(host);
+    return { owner: isGh ? host.split('.')[0] : '', repo: isGh ? (seg[0] || '') : '' };
+  }
+
+  function ghConfig() {
+    var saved = null;
+    try { saved = JSON.parse(root.localStorage.getItem(GH_KEY) || 'null'); } catch (e) { saved = null; }
+    if (!saved || !saved.token) return null;
+    var d = ghRepoDefaults();
+    return {
+      token: String(saved.token),
+      owner: String(saved.owner || d.owner),
+      repo: String(saved.repo || d.repo),
+      branch: String(saved.branch || 'main')
+    };
+  }
+
+  function ghHeaders(token) {
+    return {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json'
+    };
+  }
+
+  function b64Utf8(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(bin);
+  }
+
+  function siteBaseUrl() {
+    if (/^https?:$/i.test(root.location.protocol)) return root.location.origin + root.location.pathname;
+    return TK.baseUrl().split('?')[0].split('#')[0];
+  }
+
+  function githubPublish(test, cfg) {
+    var path = 't/' + test.id + '.json';
+    var api = 'https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/contents/' + path;
+    var headers = ghHeaders(cfg.token);
+    var dir = siteBaseUrl();
+    if (dir.charAt(dir.length - 1) !== '/') dir += '/';
+    var shortLink = dir + '?t=' + encodeURIComponent(test.id);
+    var fileUrl = dir + 't/' + encodeURIComponent(test.id) + '.json';
+    return root.fetch(api + '?ref=' + encodeURIComponent(cfg.branch), { headers: headers, cache: 'no-store' }).then(function (r) {
+      if (r.ok) return r.json().then(function (j) { return j.sha; });
+      if (r.status === 404) return null;
+      return r.text().then(function (t) { throw new Error('GitHub ' + r.status + ': ' + t.slice(0, 140)); });
+    }).then(function (sha) {
+      var body = {
+        message: (sha ? 'Обновлён тест «' : 'Опубликован тест «') + test.title + '»',
+        content: b64Utf8(JSON.stringify({ app: 'test-class', version: 1, test: test })),
+        branch: cfg.branch
+      };
+      if (sha) body.sha = sha;
+      return root.fetch(api, { method: 'PUT', headers: headers, body: JSON.stringify(body) });
+    }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error('GitHub ' + r.status + ': ' + t.slice(0, 140)); });
+      return { link: shortLink, fileUrl: fileUrl };
+    });
+  }
+
   function shortenUrl(link) {
     if (!/^https?:\/\//i.test(link) || typeof root.fetch !== 'function') {
       return Promise.resolve({ url: null, service: null, reason: 'сокращение недоступно в этом браузере' });
@@ -1513,6 +1584,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       TK.toast('В тесте нет вопросов — добавьте хотя бы один.', 'bad');
       return;
     }
+    var gh = ghConfig();
     var dlg = TK.modal({
       title: 'Ссылка для студентов',
       body: TK.loading('Готовлю ссылку…'),
@@ -1531,50 +1603,157 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
     dlg.__link = '';
     TK.encodeTest(test).then(function (payload) {
-      var longLink = TK.baseUrl() + '#t=' + payload;
+      var base = siteBaseUrl();
+      if (base.charAt(base.length - 1) !== '/') base += '/';
+      var longLink = base + '#t=' + payload;
       var isFile = /^file:/i.test(root.location.protocol);
-      return (isFile ? Promise.resolve({ url: null, service: null, reason: '' }) : shortenUrl(longLink)).then(function (shortRes) {
-        var shortLink = shortRes && shortRes.url ? shortRes.url : null;
-        var shortService = shortRes && shortRes.service ? shortRes.service : '';
-        var shortReason = shortRes && shortRes.reason ? shortRes.reason : '';
-        var link = shortLink || longLink;
-        dlg.__link = link;
-        var minutes = Number(test.settings.minutes) || 0;
-        var text = 'Тест «' + test.title + '»\n' +
-          test.questions.length + ' ' + TK.plural(test.questions.length, ['вопрос', 'вопроса', 'вопросов']) + ' · ' +
-          TK.testTotal(test) + ' ' + TK.plural(TK.testTotal(test), ['балл', 'балла', 'баллов']) +
-          (minutes ? ' · ' + minutes + ' мин' : '') + '\n' + link;
-        var long = link.length > 1500 && !shortLink;
-        var body = '<div class="field"><label for="lk-url">' + (shortLink ? 'Короткая ссылка на тест' : 'Ссылка на тест') + '</label>' +
-          '<div class="link-box"><input id="lk-url" class="input" readonly value="' + TK.esc(link) + '">' +
-          '<button type="button" class="btn btn-ghost" data-lk="copy" aria-label="Скопировать ссылку">' + TK.icon('copy') + '</button></div>';
-        if (shortLink) {
-          body += '<span class="hint">Ссылка сокращена через ' + TK.esc(shortService) + ' и ведёт на эту же страницу с тестом.</span>';
-        } else if (!isFile) {
-          body += '<span class="hint">Сократить ссылку не удалось' + (shortReason ? ' (' + TK.esc(shortReason) + ')' : '') +
-            '. Длинная ссылка — ' + longLink.length + ' символов; её можно сократить вручную, например на clck.ru.</span>';
-        }
-        body += '</div>' +
-          '<div class="link-preview" id="lk-text">' + TK.esc(text) + '</div>' +
-          '<p class="hint">Отправьте ссылку студентам любым способом — в чат, почту или на доску. Открывать её можно без регистрации.</p>' +
-          (isFile ? '<div class="editor-note">' + TK.icon('alert') + '<div>Сейчас страница открыта как локальный файл. Ссылка сработает только на этом компьютере. Чтобы студенты открывали тест удалённо, разместите файл <b>index.html</b> на любом статическом хостинге и откройте уже оттуда.</div></div>' : '') +
-          (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. В личном чате MAX помещается 999 символов, в общем — около 4000. Если сократить не удалось, отправьте ссылку в общий чат, сократите вручную или уменьшите размер теста (например, уберите длинные пояснения).</div></div>' : '');
-        if (shortLink) {
-          body += '<details class="code-reveal"><summary>Длинная ссылка (запасной вариант)</summary>' +
-            '<textarea class="code-box" id="lk-long" readonly rows="4">' + TK.esc(longLink) + '</textarea>' +
-            '<p class="hint">Символов в длинной ссылке: ' + longLink.length + '</p></details>';
-        }
-        body += '<details class="code-reveal"><summary>Текст сообщения для студента</summary><textarea class="code-box" readonly rows="5">' + TK.esc(text) + '</textarea></details>';
-        dlg.querySelector('.modal-body').innerHTML = body;
-        var copyBtns = dlg.querySelectorAll('[data-lk="copy"]');
-        for (var ci = 0; ci < copyBtns.length; ci++) copyBtns[ci].disabled = false;
-        var inp = dlg.querySelector('#lk-url');
-        inp.addEventListener('focus', function () { this.select(); });
-        var longTa = dlg.querySelector('#lk-long');
-        if (longTa) longTa.addEventListener('focus', function () { this.select(); });
+      var ghAttempt = (gh && !isFile)
+        ? githubPublish(test, gh).then(function (res) {
+            return { url: res.link, service: 'GitHub', ghFileUrl: res.fileUrl };
+          }).catch(function (err) {
+            return { ghError: err && err.message ? err.message : 'ошибка GitHub' };
+          })
+        : Promise.resolve({});
+      return ghAttempt.then(function (ghRes) {
+        if (ghRes && ghRes.url) return ghRes;
+        if (isFile) return { url: null, service: null, reason: '' };
+        return shortenUrl(longLink).then(function (res) {
+          if (ghRes && ghRes.ghError && !res.url) {
+            res.reason = 'GitHub: ' + ghRes.ghError + (res.reason ? '; ' + res.reason : '');
+          }
+          return res;
+        });
       });
+    }).then(function (shortRes) {
+      var shortLink = shortRes && shortRes.url ? shortRes.url : null;
+      var shortService = shortRes && shortRes.service ? shortRes.service : '';
+      var shortReason = shortRes && shortRes.reason ? shortRes.reason : '';
+      var ghFileUrl = shortRes && shortRes.ghFileUrl ? shortRes.ghFileUrl : '';
+      var link = shortLink || longLink;
+      dlg.__link = link;
+      var isFile = /^file:/i.test(root.location.protocol);
+      var minutes = Number(test.settings.minutes) || 0;
+      var text = 'Тест «' + test.title + '»\n' +
+        test.questions.length + ' ' + TK.plural(test.questions.length, ['вопрос', 'вопроса', 'вопросов']) + ' · ' +
+        TK.testTotal(test) + ' ' + TK.plural(TK.testTotal(test), ['балл', 'балла', 'баллов']) +
+        (minutes ? ' · ' + minutes + ' мин' : '') + '\n' + link;
+      var long = link.length > 1500 && !shortLink;
+      var body = '<div class="field"><label for="lk-url">' + (shortLink ? 'Короткая ссылка на тест' : 'Ссылка на тест') + '</label>' +
+        '<div class="link-box"><input id="lk-url" class="input" readonly value="' + TK.esc(link) + '">' +
+        '<button type="button" class="btn btn-ghost" data-lk="copy" aria-label="Скопировать ссылку">' + TK.icon('copy') + '</button></div>';
+      if (shortLink) {
+        if (shortService === 'GitHub') {
+          body += '<span class="hint" id="lk-gh-hint">Тест сохранён в репозитории GitHub. Ссылка постоянная — при повторном нажатии «Ссылка» файл теста обновится. Файл появляется на сайте в течение 10–60 секунд.</span>';
+        } else {
+          body += '<span class="hint">Ссылка сокращена через ' + TK.esc(shortService) + ' и ведёт на эту же страницу с тестом.</span>';
+        }
+      } else if (!isFile) {
+        body += '<span class="hint">Сократить ссылку не удалось' + (shortReason ? ' (' + TK.esc(shortReason) + ')' : '') +
+          '. Длинная ссылка — ' + longLink.length + ' символов.</span>';
+      }
+      body += '</div>' +
+        '<div class="link-preview" id="lk-text">' + TK.esc(text) + '</div>' +
+        '<p class="hint">Отправьте ссылку студентам любым способом — в чат, почту или на доску. Открывать её можно без регистрации.</p>';
+      if (!isFile && !gh) {
+        body += '<p class="hint">Чтобы ссылки были короткими и постоянными без сторонних сервисов, ' +
+          '<button type="button" class="btn btn-soft btn-sm" data-act="github-settings">подключите GitHub</button> (один раз, по токену).</p>';
+      }
+      body += (isFile ? '<div class="editor-note">' + TK.icon('alert') + '<div>Сейчас страница открыта как локальный файл. Ссылка сработает только на этом компьютере. Чтобы студенты открывали тест удалённо, разместите файл <b>index.html</b> на любом статическом хостинге и откройте уже оттуда.</div></div>' : '') +
+        (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. В личном чате MAX помещается 999 символов, в общем — около 4000. Если сократить не удалось, отправьте ссылку в общий чат, сократите вручную или уменьшите размер теста (например, уберите длинные пояснения).</div></div>' : '');
+      if (shortLink) {
+        body += '<details class="code-reveal"><summary>Длинная ссылка (запасной вариант, работает сразу)</summary>' +
+          '<textarea class="code-box" id="lk-long" readonly rows="4">' + TK.esc(longLink) + '</textarea>' +
+          '<p class="hint">Символов в длинной ссылке: ' + longLink.length + '</p></details>';
+      }
+      body += '<details class="code-reveal"><summary>Текст сообщения для студента</summary><textarea class="code-box" readonly rows="5">' + TK.esc(text) + '</textarea></details>';
+      dlg.querySelector('.modal-body').innerHTML = body;
+      var copyBtns = dlg.querySelectorAll('[data-lk="copy"]');
+      for (var ci = 0; ci < copyBtns.length; ci++) copyBtns[ci].disabled = false;
+      var inp = dlg.querySelector('#lk-url');
+      inp.addEventListener('focus', function () { this.select(); });
+      var longTa = dlg.querySelector('#lk-long');
+      if (longTa) longTa.addEventListener('focus', function () { this.select(); });
+      if (ghFileUrl) {
+        var tries = 0;
+        var checkReady = function () {
+          root.fetch(ghFileUrl + '?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+            if (r.ok) {
+              var h = dlg.querySelector('#lk-gh-hint');
+              if (h) h.textContent = 'Тест опубликован в репозитории GitHub и уже доступен студентам. Ссылка постоянная — при повторном нажатии «Ссылка» файл теста обновится.';
+              return;
+            }
+            if (++tries < 20) setTimeout(checkReady, 3000);
+          }).catch(function () { if (++tries < 20) setTimeout(checkReady, 3000); });
+        };
+        setTimeout(checkReady, 2500);
+      }
     }).catch(function (err) {
       dlg.querySelector('.modal-body').innerHTML = '<p>Не удалось собрать ссылку: ' + TK.esc(err.message) + '</p>';
+    });
+  };
+
+  Acts['github-settings'] = function () {
+    var cfg = ghConfig();
+    var d = ghRepoDefaults();
+    var owner = cfg ? cfg.owner : d.owner;
+    var repo = cfg ? cfg.repo : d.repo;
+    var dlg = TK.modal({
+      title: 'Короткие ссылки через GitHub',
+      body: '<p>Сайт сможет сам сохранять тест в ваш репозиторий GitHub и выдавать короткую постоянную ссылку вида <b>' + TK.esc(siteBaseUrl()) + '?t=…</b>. Сторонние сокращатели не нужны, ссылка не зависит от их доступности.</p>' +
+        '<ol style="margin:0;padding-left:20px;color:var(--muted);font-size:13.5px;line-height:1.55">' +
+          '<li>Откройте <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">создание токена GitHub</a>.</li>' +
+          '<li>Token name — любой; Repository access → Only select repositories → <b>' + TK.esc((owner || 'владелец') + '/' + (repo || 'репозиторий')) + '</b>.</li>' +
+          '<li>Permissions → Repository permissions → <b>Contents: Read and write</b>.</li>' +
+          '<li>Нажмите Generate token и скопируйте токен сюда.</li>' +
+        '</ol>' +
+        '<div class="field"><label for="gh-owner">Владелец репозитория</label><input id="gh-owner" class="input" value="' + TK.esc(owner) + '" placeholder="nikolaykirikov-create"></div>' +
+        '<div class="field"><label for="gh-repo">Репозиторий</label><input id="gh-repo" class="input" value="' + TK.esc(repo) + '" placeholder="test-class"></div>' +
+        '<div class="field"><label for="gh-token">Токен GitHub</label><textarea id="gh-token" class="textarea" rows="2" placeholder="github_pat_…" spellcheck="false" autocomplete="off">' + (cfg ? TK.esc(cfg.token) : '') + '</textarea>' +
+        '<span class="hint">Токен хранится только в этом браузере и даёт доступ только к Contents выбранного репозитория. Его можно отозвать в настройках GitHub.</span></div>' +
+        '<div id="gh-msg" class="hint"></div>',
+      footer: (cfg ? '<button type="button" class="btn btn-quiet" data-gh="off">Отключить</button>' : '') +
+              '<button type="button" class="btn btn-ghost" data-close>Закрыть</button>' +
+              '<button type="button" class="btn btn-primary" data-gh="save">Проверить и сохранить</button>'
+    });
+    dlg.addEventListener('click', function (e) {
+      if (e.target.closest('[data-gh="off"]')) {
+        try { root.localStorage.removeItem(GH_KEY); } catch (err) { /* ignore */ }
+        dlg.close();
+        TK.toast('Короткие ссылки через GitHub отключены');
+        return;
+      }
+      if (!e.target.closest('[data-gh="save"]')) return;
+      var token = dlg.querySelector('#gh-token').value.trim();
+      var owner2 = dlg.querySelector('#gh-owner').value.trim();
+      var repo2 = dlg.querySelector('#gh-repo').value.trim();
+      var msg = dlg.querySelector('#gh-msg');
+      if (!token || !owner2 || !repo2) {
+        msg.style.color = 'var(--bad)';
+        msg.textContent = 'Заполните владельца, репозиторий и токен.';
+        return;
+      }
+      msg.style.color = 'var(--muted)';
+      msg.textContent = 'Проверяю доступ к репозиторию…';
+      root.fetch('https://api.github.com/repos/' + encodeURIComponent(owner2) + '/' + encodeURIComponent(repo2), {
+        headers: ghHeaders(token), cache: 'no-store'
+      }).then(function (r) {
+        if (r.status === 401) throw new Error('токен не подошёл (401). Проверьте, что скопирован весь токен.');
+        if (r.status === 404) throw new Error('репозиторий не найден или токену не выдан доступ к нему (404).');
+        if (!r.ok) throw new Error('GitHub ответил HTTP ' + r.status);
+        return r.json();
+      }).then(function (repoData) {
+        var perms = repoData && repoData.permissions ? repoData.permissions : {};
+        if (!perms.push) throw new Error('у токена нет права Contents: Read and write на этот репозиторий.');
+        var saved = { token: token, owner: owner2, repo: repo2, branch: repoData.default_branch || 'main' };
+        try { root.localStorage.setItem(GH_KEY, JSON.stringify(saved)); } catch (err) { /* ignore */ }
+        msg.style.color = 'var(--ok)';
+        msg.textContent = 'Готово! Теперь при нажатии «Ссылка» тест публикуется в репозитории, а ссылка получается короткой и постоянной.';
+        TK.toast('Короткие ссылки через GitHub подключены');
+        setTimeout(function () { try { dlg.close(); } catch (err) { /* ignore */ } }, 1200);
+      }).catch(function (err) {
+        msg.style.color = 'var(--bad)';
+        msg.textContent = 'Не удалось подключить: ' + (err && err.message ? err.message : 'ошибка сети');
+      });
     });
   };
 
@@ -2577,79 +2756,117 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   }
 
+  function showFatal(err) {
+    S.mode = 'fatal';
+    var content = '<div class="fatal">' +
+      '<div class="empty-badge">' + TK.icon('alert') + '</div>' +
+      '<h2>Не удалось открыть тест</h2>' +
+      '<p>Ссылка повреждена или скопирована не полностью. Попросите преподавателя отправить её ещё раз.</p>' +
+      '<p class="hint">Техническая причина: ' + TK.esc(err && err.message ? err.message : 'unknown') + '</p>' +
+    '</div>';
+    app().innerHTML = TK.layout({ bare: true, content: content });
+  }
+
+  function begin(test, sig) {
+    if (!test.questions.length) throw new Error('empty');
+    S.sig = sig;
+    if (!test.questions.length) throw new Error('empty');
+    S.test = test;
+    S.answers = {};
+    S.idx = 0;
+    S.order = test.questions.map(function (_, i) { return i; });
+    if (test.settings.shuffleQuestions) shuffle(S.order);
+    S.optOrder = {};
+    test.questions.forEach(function (q) {
+      if (q.type === 'single' || q.type === 'multiple') {
+        var ids = q.options.map(function (o) { return o.id; });
+        S.optOrder[q.id] = test.settings.shuffleOptions ? shuffle(ids.slice()) : ids;
+      } else if (q.type === 'match') {
+        var rights = [];
+        q.pairs.forEach(function (p) {
+          if (p.right && rights.indexOf(p.right) < 0) rights.push(p.right);
+        });
+        S.optOrder[q.id] = test.settings.shuffleOptions ? shuffle(rights) : rights;
+      }
+    });
+    S.startedAt = 0;
+    S.deadline = 0;
+    S.tabSwitches = 0;
+    S.result = null;
+    S.resultCode = null;
+    var saved = readSession();
+    if (saved && saved.sig === S.sig && saved.testId === test.id && saved.startedAt) {
+      S.student = saved.student || '';
+      S.group = saved.group || '';
+      S.answers = saved.answers || {};
+      S.idx = Math.min(Math.max(0, Number(saved.idx) || 0), test.questions.length - 1);
+      S.startedAt = saved.startedAt;
+      S.deadline = saved.deadline || 0;
+      S.tabSwitches = saved.tabSwitches || 0;
+      if (Array.isArray(saved.order) && saved.order.length === test.questions.length) {
+        S.order = saved.order.filter(function (i) { return i >= 0 && i < test.questions.length; });
+        if (S.order.length !== test.questions.length) S.order = test.questions.map(function (_, i) { return i; });
+      }
+      if (saved.optOrder && typeof saved.optOrder === 'object') {
+        Object.keys(saved.optOrder).forEach(function (qid) {
+          if (Array.isArray(saved.optOrder[qid]) && S.optOrder[qid]) S.optOrder[qid] = saved.optOrder[qid];
+        });
+      }
+      if (S.deadline && Date.now() >= S.deadline) {
+        S.mode = 'running';
+        doFinish(true);
+        return;
+      }
+      S.mode = 'running';
+      renderRunning();
+      TK.toast('Продолжаем попытку');
+      return;
+    }
+    S.mode = 'cover';
+    renderCover();
+  }
+
+  function loadPublished(id) {
+    S.payload = '';
+    S.mode = 'cover';
+    app().innerHTML = TK.layout({ bare: true, content: TK.loading('Открываю тест…') });
+    var base = root.location.origin + root.location.pathname;
+    var dir = /\/$/.test(base) ? base : base + '/';
+    var url = dir + 't/' + encodeURIComponent(id) + '.json';
+    root.fetch(url + '?ts=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      var test = TK.normalizeTest(data && data.test ? data.test : data);
+      if (!test.questions || !test.questions.length) throw new Error('empty');
+      begin(test, 'file:' + test.id + ':' + (test.updatedAt || ''));
+    }).catch(function (err) {
+      showFatal(new Error('тест не найден или ещё не опубликован; ' + (err && err.message ? err.message : 'ошибка')));
+    });
+  }
+
   /* ---------------- Entry ---------------- */
   TK.Student = {
     start: function (payload) {
       S.payload = payload;
-      S.sig = String(payload.length) + ':' + payload.slice(0, 16) + ':' + payload.slice(-16);
       S.mode = 'cover';
       app().innerHTML = TK.layout({ bare: true, content: TK.loading('Открываю тест…') });
+      var sig = String(payload.length) + ':' + payload.slice(0, 16) + ':' + payload.slice(-16);
       TK.decodeTest(payload).then(function (test) {
-        if (!test.questions.length) throw new Error('empty');
-        S.test = test;
-        S.answers = {};
-        S.idx = 0;
-        S.order = test.questions.map(function (_, i) { return i; });
-        if (test.settings.shuffleQuestions) shuffle(S.order);
-        S.optOrder = {};
-        test.questions.forEach(function (q) {
-          if (q.type === 'single' || q.type === 'multiple') {
-            var ids = q.options.map(function (o) { return o.id; });
-            S.optOrder[q.id] = test.settings.shuffleOptions ? shuffle(ids.slice()) : ids;
-          } else if (q.type === 'match') {
-            var rights = [];
-            q.pairs.forEach(function (p) {
-              if (p.right && rights.indexOf(p.right) < 0) rights.push(p.right);
-            });
-            S.optOrder[q.id] = test.settings.shuffleOptions ? shuffle(rights) : rights;
-          }
-        });
-        S.startedAt = 0;
-        S.deadline = 0;
-        S.tabSwitches = 0;
-        S.result = null;
-        S.resultCode = null;
-        var saved = readSession();
-        if (saved && saved.sig === S.sig && saved.testId === test.id && saved.startedAt) {
-          S.student = saved.student || '';
-          S.group = saved.group || '';
-          S.answers = saved.answers || {};
-          S.idx = Math.min(Math.max(0, Number(saved.idx) || 0), test.questions.length - 1);
-          S.startedAt = saved.startedAt;
-          S.deadline = saved.deadline || 0;
-          S.tabSwitches = saved.tabSwitches || 0;
-          if (Array.isArray(saved.order) && saved.order.length === test.questions.length) {
-            S.order = saved.order.filter(function (i) { return i >= 0 && i < test.questions.length; });
-            if (S.order.length !== test.questions.length) S.order = test.questions.map(function (_, i) { return i; });
-          }
-          if (saved.optOrder && typeof saved.optOrder === 'object') {
-            Object.keys(saved.optOrder).forEach(function (qid) {
-              if (Array.isArray(saved.optOrder[qid]) && S.optOrder[qid]) S.optOrder[qid] = saved.optOrder[qid];
-            });
-          }
-          if (S.deadline && Date.now() >= S.deadline) {
-            S.mode = 'running';
-            doFinish(true);
-            return;
-          }
-          S.mode = 'running';
-          renderRunning();
-          TK.toast('Продолжаем попытку');
-          return;
-        }
-        S.mode = 'cover';
-        renderCover();
-      }).catch(function (err) {
-        S.mode = 'fatal';
-        var content = '<div class="fatal">' +
-          '<div class="empty-badge">' + TK.icon('alert') + '</div>' +
-          '<h2>Не удалось открыть тест</h2>' +
-          '<p>Ссылка повреждена или скопирована не полностью. Попросите преподавателя отправить её ещё раз.</p>' +
-          '<p class="hint">Техническая причина: ' + TK.esc(err && err.message ? err.message : 'unknown') + '</p>' +
-        '</div>';
-        app().innerHTML = TK.layout({ bare: true, content: content });
-      });
+        try { begin(test, sig); } catch (err) { showFatal(err); }
+      }).catch(showFatal);
     },
+    startTest: function (test) {
+      S.payload = '';
+      S.mode = 'cover';
+      app().innerHTML = TK.layout({ bare: true, content: TK.loading('Открываю тест…') });
+      try {
+        var t = TK.normalizeTest(test);
+        if (!t.questions.length) throw new Error('empty');
+        begin(t, 'inline:' + t.id + ':' + (t.updatedAt || ''));
+      } catch (err) { showFatal(err); }
+    },
+    loadPublished: loadPublished,
     stop: function () {
       stopTimer();
     },
@@ -2873,10 +3090,15 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (TK.Student) TK.Student.stop();
     var hash = window.location.hash || '';
     var search = window.location.search || '';
-    if (search.indexOf('r=') >= 0 && hash === '' && TK.Result) {
-      var m = search.match(/[?&]r=([^&]+)/);
-      if (m) { TK.Result.open(decodeURIComponent(m[1])); return; }
+    function param(name) {
+      var m = search.match(new RegExp('[?&]' + name + '=([^&]*)'));
+      if (!m) return null;
+      try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
     }
+    var rCode = param('r');
+    var tId = param('t');
+    if (rCode && hash === '' && TK.Result) { TK.Result.open(rCode); return; }
+    if (tId && hash === '' && TK.Student && TK.Student.loadPublished) { TK.Student.loadPublished(tId); return; }
     if (hash.indexOf('#t=') === 0) {
       TK.Student.start(hash.slice(3));
       return;
@@ -2885,7 +3107,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       TK.Editor.open(decodeURIComponent(hash.slice(7)));
       return;
     }
-    if (hash && search && search.indexOf('r=') >= 0) {
+    if (hash && (rCode || tId)) {
       try { window.history.replaceState(null, '', window.location.href.split('?')[0].split('#')[0] + hash); } catch (e) { /* ignore */ }
     }
     if (hash === '#/results') {

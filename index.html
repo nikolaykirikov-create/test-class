@@ -1615,12 +1615,16 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           })
         : Promise.resolve({});
       return ghAttempt.then(function (ghRes) {
-        if (ghRes && ghRes.url) return ghRes;
-        if (isFile) return { url: null, service: null, reason: '' };
-        return shortenUrl(longLink).then(function (res) {
+        var baseRes = (ghRes && ghRes.url) ? ghRes : (isFile ? { url: null, service: null, reason: '' } : null);
+        var p = baseRes ? Promise.resolve(baseRes) : shortenUrl(longLink).then(function (res) {
           if (ghRes && ghRes.ghError && !res.url) {
             res.reason = 'GitHub: ' + ghRes.ghError + (res.reason ? '; ' + res.reason : '');
           }
+          return res;
+        });
+        return p.then(function (res) {
+          res.longLink = longLink;
+          res.isFile = isFile;
           return res;
         });
       });
@@ -1629,9 +1633,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       var shortService = shortRes && shortRes.service ? shortRes.service : '';
       var shortReason = shortRes && shortRes.reason ? shortRes.reason : '';
       var ghFileUrl = shortRes && shortRes.ghFileUrl ? shortRes.ghFileUrl : '';
+      var longLink = shortRes && shortRes.longLink ? shortRes.longLink : '';
+      var isFile = !!(shortRes && shortRes.isFile);
       var link = shortLink || longLink;
       dlg.__link = link;
-      var isFile = /^file:/i.test(root.location.protocol);
       var minutes = Number(test.settings.minutes) || 0;
       var text = 'Тест «' + test.title + '»\n' +
         test.questions.length + ' ' + TK.plural(test.questions.length, ['вопрос', 'вопроса', 'вопросов']) + ' · ' +

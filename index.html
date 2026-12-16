@@ -1443,20 +1443,50 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     root.location.hash = '#/edit/' + el.getAttribute('data-id');
   };
 
-  function shortenUrl(link) {
-    if (!/^https?:\/\//i.test(link) || typeof root.fetch !== 'function') return Promise.resolve(null);
-    var api = 'https://clck.ru/--?url=' + encodeURIComponent(link);
-    var req = root.fetch(api, { method: 'GET', mode: 'cors', cache: 'no-store' }).then(function (r) {
-      if (!r.ok) throw new Error('http ' + r.status);
+  function fetchShort(apiUrl) {
+    return root.fetch(apiUrl, { method: 'GET', mode: 'cors', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     }).then(function (txt) {
       txt = String(txt || '').trim();
-      return /^https?:\/\/\S+$/i.test(txt) ? txt : null;
-    }).catch(function () { return null; });
-    return Promise.race([
-      req,
-      new Promise(function (resolve) { setTimeout(function () { resolve(null); }, 6000); })
-    ]);
+      if (!/^https?:\/\/\S+$/i.test(txt)) throw new Error('ответ не похож на ссылку');
+      return txt;
+    });
+  }
+
+  function shortenUrl(link) {
+    if (!/^https?:\/\//i.test(link) || typeof root.fetch !== 'function') {
+      return Promise.resolve({ url: null, service: null, reason: 'сокращение недоступно в этом браузере' });
+    }
+    var enc = encodeURIComponent(link);
+    var services = [];
+    if (enc.length <= 3800) services.push({ name: 'clck.ru', url: 'https://clck.ru/--?url=' + enc });
+    services.push({ name: 'da.gd', url: 'https://da.gd/s?url=' + enc });
+    var errors = [];
+    var chain = Promise.resolve(null);
+    services.forEach(function (svc) {
+      chain = chain.then(function (found) {
+        if (found) return found;
+        return Promise.race([
+          fetchShort(svc.url).then(function (url) {
+            return { url: url, service: svc.name };
+          }).catch(function (err) {
+            errors.push(svc.name + ': ' + (err && err.message ? err.message : 'ошибка сети'));
+            return null;
+          }),
+          new Promise(function (resolve) {
+            setTimeout(function () {
+              errors.push(svc.name + ': превышено время ожидания');
+              resolve(null);
+            }, 7000);
+          })
+        ]);
+      });
+    });
+    return chain.then(function (found) {
+      if (found) return found;
+      return { url: null, service: null, reason: errors.join('; ') || 'сервисы недоступны' };
+    });
   }
 
   Acts['link'] = function (el) {
@@ -1486,7 +1516,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     TK.encodeTest(test).then(function (payload) {
       var longLink = TK.baseUrl() + '#t=' + payload;
       var isFile = /^file:/i.test(root.location.protocol);
-      return (isFile ? Promise.resolve(null) : shortenUrl(longLink)).then(function (shortLink) {
+      return (isFile ? Promise.resolve({ url: null, service: null, reason: '' }) : shortenUrl(longLink)).then(function (shortRes) {
+        var shortLink = shortRes && shortRes.url ? shortRes.url : null;
+        var shortService = shortRes && shortRes.service ? shortRes.service : '';
+        var shortReason = shortRes && shortRes.reason ? shortRes.reason : '';
         var link = shortLink || longLink;
         dlg.__link = link;
         var minutes = Number(test.settings.minutes) || 0;
@@ -1499,15 +1532,16 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
           '<div class="link-box"><input id="lk-url" class="input" readonly value="' + TK.esc(link) + '">' +
           '<button type="button" class="btn btn-ghost" data-lk="copy" aria-label="Скопировать ссылку">' + TK.icon('copy') + '</button></div>';
         if (shortLink) {
-          body += '<span class="hint">Ссылка сокращена через clck.ru и ведёт на эту же страницу с тестом.</span>';
+          body += '<span class="hint">Ссылка сокращена через ' + TK.esc(shortService) + ' и ведёт на эту же страницу с тестом.</span>';
         } else if (!isFile) {
-          body += '<span class="hint">Сократить ссылку сейчас не удалось — можно использовать длинную ссылку или сократить её вручную на clck.ru.</span>';
+          body += '<span class="hint">Сократить ссылку не удалось' + (shortReason ? ' (' + TK.esc(shortReason) + ')' : '') +
+            '. Длинная ссылка — ' + longLink.length + ' символов; её можно сократить вручную, например на clck.ru.</span>';
         }
         body += '</div>' +
           '<div class="link-preview" id="lk-text">' + TK.esc(text) + '</div>' +
           '<p class="hint">Отправьте ссылку студентам любым способом — в чат, почту или на доску. Открывать её можно без регистрации.</p>' +
           (isFile ? '<div class="editor-note">' + TK.icon('alert') + '<div>Сейчас страница открыта как локальный файл. Ссылка сработает только на этом компьютере. Чтобы студенты открывали тест удалённо, разместите файл <b>index.html</b> на любом статическом хостинге и откройте уже оттуда.</div></div>' : '') +
-          (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. В личном чате MAX помещается 999 символов, в общем — около 4000. Если сократить не удалось, отправьте ссылку в общий чат или сократите вручную.</div></div>' : '');
+          (long ? '<div class="editor-note">' + TK.icon('alert') + '<div>Ссылка длинная (' + link.length + ' символов), потому что весь тест зашит в неё. В личном чате MAX помещается 999 символов, в общем — около 4000. Если сократить не удалось, отправьте ссылку в общий чат, сократите вручную или уменьшите размер теста (например, уберите длинные пояснения).</div></div>' : '');
         if (shortLink) {
           body += '<details class="code-reveal"><summary>Длинная ссылка (запасной вариант)</summary>' +
             '<textarea class="code-box" id="lk-long" readonly rows="4">' + TK.esc(longLink) + '</textarea>' +

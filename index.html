@@ -1515,8 +1515,8 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
         }
         body += '<details class="code-reveal"><summary>Текст сообщения для студента</summary><textarea class="code-box" readonly rows="5">' + TK.esc(text) + '</textarea></details>';
         dlg.querySelector('.modal-body').innerHTML = body;
-        var copyBtn = dlg.querySelector('[data-lk="copy"]');
-        copyBtn.disabled = false;
+        var copyBtns = dlg.querySelectorAll('[data-lk="copy"]');
+        for (var ci = 0; ci < copyBtns.length; ci++) copyBtns[ci].disabled = false;
         var inp = dlg.querySelector('#lk-url');
         inp.addEventListener('focus', function () { this.select(); });
         var longTa = dlg.querySelector('#lk-long');

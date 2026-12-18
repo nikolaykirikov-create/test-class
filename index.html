@@ -260,6 +260,8 @@ table.data tbody tr:hover { background: var(--surface-2); }
 .save-state { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
 .save-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .save-state[data-s="dirty"]::before { background: var(--accent); }
+.save-state[data-s="fail"] { color: var(--bad); }
+.save-state[data-s="fail"]::before { background: var(--bad); }
 
 .editor-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; padding-bottom: 80px; }
 .editor-grid > *, .side, .panel, .q-list { min-width: 0; }
@@ -656,18 +658,28 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   function write(key, val) {
     mem[key] = val;
     try {
-      if (root.localStorage) root.localStorage.setItem(key, JSON.stringify(val));
-    } catch (e) { /* keep in memory */ }
+      if (!root.localStorage) throw new Error('localStorage недоступен');
+      var raw = JSON.stringify(val);
+      root.localStorage.setItem(key, raw);
+      if (root.localStorage.getItem(key) !== raw) throw new Error('браузер не сохранил данные');
+      TK.persistOk = true;
+    } catch (e) {
+      TK.persistOk = false;
+      TK.persistError = e && e.message ? e.message : 'ошибка хранилища';
+    }
   }
   TK.storageAvailable = (function () {
     try {
       if (!root.localStorage) return false;
       var k = '__tk_probe__';
-      root.localStorage.setItem(k, '1');
+      var v = String(Date.now()) + Math.random();
+      root.localStorage.setItem(k, v);
+      var ok = root.localStorage.getItem(k) === v;
       root.localStorage.removeItem(k);
-      return true;
+      return ok;
     } catch (e) { return false; }
   })();
+  TK.persistOk = TK.storageAvailable;
 
   /* ---------------- Question types ---------------- */
   TK.TYPES = {
@@ -1294,6 +1306,12 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     '</div>';
   }
 
+  function storageWarning() {
+    if (TK.storageAvailable && TK.persistOk !== false) return '';
+    return '<div class="editor-note" style="margin-bottom:18px;background:var(--bad-50);color:var(--bad)">' + TK.icon('alert') +
+      '<div><b>Браузер не сохраняет данные сайта.</b> Тесты пропадут после закрытия вкладки или браузера. Так бывает в приватном окне, во встроенном браузере мессенджера или если браузер очищает данные сайтов при закрытии. Откройте сайт в обычном окне (Chrome, Safari, Яндекс Браузер) и проверьте, что под заголовком нет этого предупреждения. Перед закрытием можно сохранить копию кнопкой «Экспорт всех».</div></div>';
+  }
+
   function renderTests() {
     var tests = TK.store.tests();
     var attempts = TK.store.attempts();
@@ -1312,8 +1330,9 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
         stat('попыток', attempts.length) +
         stat('средний результат', attempts.length ? avg + '%' : '—') +
       '</div>' +
+      (storageWarning() || '') +
       '<div class="toolbar">' +
-        '<span class="hint">' + (TK.storageAvailable ? 'Тесты сохраняются в этом браузере.' : 'Хранилище недоступно: тесты живут до перезагрузки страницы.') + '</span>' +
+        '<span class="hint">' + (TK.storageAvailable && TK.persistOk !== false ? 'Тесты сохраняются в этом браузере. Для другого браузера или устройства используйте «Экспорт всех».' : 'Браузер не сохраняет данные сайта — тесты пропадут после закрытия вкладки.') + '</span>' +
         '<span class="spacer"></span>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="github-settings">' + TK.icon('link') + 'Короткие ссылки</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="import">' + TK.icon('upload') + 'Импорт теста</button>' +
@@ -1455,23 +1474,6 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     });
   }
 
-  function fetchSpoo(link) {
-    return root.fetch('https://spoo.me/', {
-      method: 'POST',
-      mode: 'cors',
-      headers: { 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new root.URLSearchParams({ url: link }).toString()
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function (data) {
-      var url = data && data.short_url ? String(data.short_url) : '';
-      url = url.replace(/^http:\/\//i, 'https://');
-      if (!/^https:\/\/\S+$/i.test(url)) throw new Error('ответ не похож на ссылку');
-      return url;
-    });
-  }
-
   /* ---------------- GitHub short links ---------------- */
   var GH_KEY = 'tk.github.v1';
 
@@ -1549,33 +1551,26 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       return Promise.resolve({ url: null, service: null, reason: 'сокращение недоступно в этом браузере' });
     }
     var enc = encodeURIComponent(link);
-    var services = [];
-    if (enc.length <= 4090) services.push({ name: 'clck.ru', run: function () { return fetchShort('https://clck.ru/--?url=' + enc); } });
-    services.push({ name: 'spoo.me', run: function () { return fetchSpoo(link); } });
+    if (enc.length > 4090) {
+      return Promise.resolve({ url: null, service: null, reason: 'ссылка длиннее 4096 символов — clck.ru такие не принимает' });
+    }
     var errors = [];
-    var chain = Promise.resolve(null);
-    services.forEach(function (svc) {
-      chain = chain.then(function (found) {
-        if (found) return found;
-        return Promise.race([
-          svc.run().then(function (url) {
-            return { url: url, service: svc.name };
-          }).catch(function (err) {
-            errors.push(svc.name + ': ' + (err && err.message ? err.message : 'ошибка сети'));
-            return null;
-          }),
-          new Promise(function (resolve) {
-            setTimeout(function () {
-              errors.push(svc.name + ': превышено время ожидания');
-              resolve(null);
-            }, 7000);
-          })
-        ]);
-      });
-    });
-    return chain.then(function (found) {
+    return Promise.race([
+      fetchShort('https://clck.ru/--?url=' + enc).then(function (url) {
+        return { url: url, service: 'clck.ru' };
+      }).catch(function (err) {
+        errors.push('clck.ru: ' + (err && err.message ? err.message : 'ошибка сети'));
+        return null;
+      }),
+      new Promise(function (resolve) {
+        setTimeout(function () {
+          errors.push('clck.ru: превышено время ожидания');
+          resolve(null);
+        }, 7000);
+      })
+    ]).then(function (found) {
       if (found) return found;
-      return { url: null, service: null, reason: errors.join('; ') || 'сервисы недоступны' };
+      return { url: null, service: null, reason: errors.join('; ') || 'сервис недоступен' };
     });
   }
 
@@ -1606,7 +1601,6 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     dlg.__link = '';
     TK.encodeTest(test).then(function (payload) {
       var base = siteBaseUrl();
-      if (base.charAt(base.length - 1) !== '/') base += '/';
       var longLink = base + '#t=' + payload;
       var isFile = /^file:/i.test(root.location.protocol);
       var ghAttempt = (gh && !isFile)
@@ -1925,7 +1919,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     var el = $('#save-state');
     if (!el) return;
     el.setAttribute('data-s', label || 'saved');
-    el.textContent = label === 'dirty' ? 'Изменения…' : 'Сохранено';
+    el.textContent = label === 'dirty' ? 'Изменения…' : (label === 'fail' ? 'Не сохранено: браузер блокирует хранилище' : 'Сохранено');
   }
 
   function saveNow() {
@@ -1933,7 +1927,11 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     clearTimeout(state.saveTimer);
     state.test.updatedAt = Date.now();
     TK.store.saveTest(state.test);
-    setSaved('saved');
+    setSaved(TK.persistOk === false ? 'fail' : 'saved');
+    if (TK.persistOk === false && !state.persistWarned) {
+      state.persistWarned = true;
+      TK.toast('Браузер не сохраняет данные сайта — тест пропадёт после закрытия вкладки. Скачайте JSON или откройте сайт в обычном окне.', 'bad');
+    }
   }
 
   function saveSoon() {

@@ -1176,7 +1176,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
 
   TK.modal = function (opts) {
     var open = document.querySelectorAll('dialog.modal[open]');
-    for (var i = 0; i < open.length; i++) { try { open[i].close(); } catch (e) { /* ignore */ } }
+    for (var i = 0; i < open.length; i++) {
+      try { open[i].close(); } catch (e) { /* ignore */ }
+      if (typeof open[i].__finish === 'function') open[i].__finish();
+    }
     var dlg = document.createElement('dialog');
     dlg.className = 'modal';
     dlg.innerHTML =
@@ -1188,13 +1191,27 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       '</div>';
     var rootEl = document.getElementById('modal-root') || document.body;
     rootEl.appendChild(dlg);
-    dlg.addEventListener('click', function (e) {
-      if (e.target === dlg) dlg.close();
-    });
-    dlg.addEventListener('close', function () {
+    var finished = false;
+    function finish() {
+      if (finished) return;
+      finished = true;
       setTimeout(function () { if (dlg.parentNode) dlg.parentNode.removeChild(dlg); }, 0);
       if (typeof opts.onClose === 'function') opts.onClose();
+    }
+    dlg.__finish = finish;
+    dlg.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t === dlg) { dlg.close(); finish(); return; }
+      if (t && typeof t.closest === 'function' && t.closest('[data-close]')) {
+        e.preventDefault();
+        if (dlg.open) dlg.close();
+        finish();
+      }
     });
+    dlg.addEventListener('cancel', function () {
+      setTimeout(function () { if (!dlg.open) finish(); }, 0);
+    });
+    dlg.addEventListener('close', finish);
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
     if (typeof opts.onOpen === 'function') opts.onOpen(dlg);
     return dlg;
@@ -1217,6 +1234,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
         done = true;
         var yes = b.getAttribute('data-cf') === 'yes';
         dlg.close();
+        if (typeof dlg.__finish === 'function') dlg.__finish();
         resolve(yes);
       });
     });
@@ -1307,6 +1325,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
   }
 
   function storageWarning() {
+    if (TK.serverMode) return '';
     if (TK.storageAvailable && TK.persistOk !== false) return '';
     return '<div class="editor-note" style="margin-bottom:18px;background:var(--bad-50);color:var(--bad)">' + TK.icon('alert') +
       '<div><b>Браузер не сохраняет данные сайта.</b> Тесты пропадут после закрытия вкладки или браузера. Так бывает в приватном окне, во встроенном браузере мессенджера или если браузер очищает данные сайтов при закрытии. Откройте сайт в обычном окне (Chrome, Safari, Яндекс Браузер) и проверьте, что под заголовком нет этого предупреждения. Перед закрытием можно сохранить копию кнопкой «Экспорт всех».</div></div>';
@@ -1332,7 +1351,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       '</div>' +
       (storageWarning() || '') +
       '<div class="toolbar">' +
-        '<span class="hint">' + (TK.storageAvailable && TK.persistOk !== false ? 'Тесты сохраняются в этом браузере. Для другого браузера или устройства используйте «Экспорт всех».' : 'Браузер не сохраняет данные сайта — тесты пропадут после закрытия вкладки.') + '</span>' +
+        '<span class="hint">' + (TK.serverMode ? 'Тесты и результаты сохраняются на сервере и доступны с любого устройства.' : (TK.storageAvailable && TK.persistOk !== false ? 'Тесты сохраняются в этом браузере. Для другого браузера или устройства используйте «Экспорт всех».' : 'Браузер не сохраняет данные сайта — тесты пропадут после закрытия вкладки.')) + '</span>' +
         '<span class="spacer"></span>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="github-settings">' + TK.icon('link') + 'Короткие ссылки</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-act="import">' + TK.icon('upload') + 'Импорт теста</button>' +
@@ -1378,18 +1397,24 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
       ? '<div class="table-wrap"><table class="data"><thead><tr>' +
           '<th>Студент</th><th>Тест</th><th>Дата</th><th>Баллы</th><th>Оценка</th><th>Время</th><th></th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<div class="empty">' +
-          '<div class="empty-badge">' + TK.icon('chart') + '</div>' +
-          '<h3>Результатов пока нет</h3>' +
-          '<p>После прохождения студент скопирует код результата и отправит его вам. Вставьте код здесь — попытка появится в таблице.</p>' +
-          '<button type="button" class="btn btn-primary" data-act="import-result">' + TK.icon('download') + 'Вставить код результата</button>' +
-        '</div>';
+      : (TK.serverMode
+          ? '<div class="empty">' +
+              '<div class="empty-badge">' + TK.icon('chart') + '</div>' +
+              '<h3>Результатов пока нет</h3>' +
+              '<p>Результаты появятся здесь автоматически, как только студенты пройдут тест по ссылке. Обновите страницу, чтобы увидеть новые попытки.</p>' +
+            '</div>'
+          : '<div class="empty">' +
+              '<div class="empty-badge">' + TK.icon('chart') + '</div>' +
+              '<h3>Результатов пока нет</h3>' +
+              '<p>После прохождения студент скопирует код результата и отправит его вам. Вставьте код здесь — попытка появится в таблице.</p>' +
+              '<button type="button" class="btn btn-primary" data-act="import-result">' + TK.icon('download') + 'Вставить код результата</button>' +
+            '</div>');
 
     var content = '<main class="page"><div class="wrap">' +
       '<div class="page-head"><div>' +
         '<div class="eyebrow">Проверка</div>' +
         '<h1>Результаты</h1>' +
-        '<p class="lead">Попытки, которые студенты прислали кодом, и те, что пройдены в этом браузере. Оценка выставляется по порогам из настроек теста.</p>' +
+        '<p class="lead">' + (TK.serverMode ? 'Попытки, которые студенты прошли по ссылке. Результаты появляются здесь автоматически. Оценка выставляется по порогам из настроек теста.' : 'Попытки, которые студенты прислали кодом, и те, что пройдены в этом браузере. Оценка выставляется по порогам из настроек теста.') + '</p>' +
       '</div></div>' +
       '<div class="stats">' +
         stat('попыток', list.length) +
@@ -1776,7 +1801,9 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     if (!test) return;
     TK.confirm({
       title: 'Удалить тест?',
-      text: '«' + test.title + '» и все его результаты будут удалены из этого браузера. Ссылки, которые уже отправлены студентам, продолжат работать.',
+      text: TK.serverMode
+        ? '«' + test.title + '» и все его результаты будут удалены с сервера. Ссылки, которые уже отправлены студентам, перестанут работать.'
+        : '«' + test.title + '» и все его результаты будут удалены из этого браузера. Ссылки, которые уже отправлены студентам, продолжат работать.',
       okLabel: 'Удалить',
       danger: true
     }).then(function (ok) {
@@ -1884,7 +1911,7 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     var filter = TK.Dashboard.filter || 'all';
     TK.confirm({
       title: 'Очистить результаты?',
-      text: filter === 'all' ? 'Будут удалены все сохранённые попытки в этом браузере.' : 'Будут удалены попытки по выбранному тесту.',
+      text: filter === 'all' ? (TK.serverMode ? 'Будут удалены все сохранённые попытки на сервере.' : 'Будут удалены все сохранённые попытки в этом браузере.') : 'Будут удалены попытки по выбранному тесту.',
       okLabel: 'Очистить',
       danger: true
     }).then(function (ok) {
@@ -1919,7 +1946,10 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     var el = $('#save-state');
     if (!el) return;
     el.setAttribute('data-s', label || 'saved');
-    el.textContent = label === 'dirty' ? 'Изменения…' : (label === 'fail' ? 'Не сохранено: браузер блокирует хранилище' : 'Сохранено');
+    var failText = TK.serverMode ? 'Не сохранено: сервер не принял изменения' : 'Не сохранено: браузер блокирует хранилище';
+    el.textContent = label === 'dirty' ? 'Изменения…'
+      : (label === 'saving' ? 'Сохранение…'
+      : (label === 'fail' ? failText : 'Сохранено'));
   }
 
   function saveNow() {
@@ -1927,6 +1957,13 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
     clearTimeout(state.saveTimer);
     state.test.updatedAt = Date.now();
     TK.store.saveTest(state.test);
+    if (TK.serverMode) {
+      setSaved('saving');
+      if (typeof TK.serverIdle === 'function') {
+        TK.serverIdle().then(function () { setSaved(TK.serverLastError ? 'fail' : 'saved'); });
+      }
+      return;
+    }
     setSaved(TK.persistOk === false ? 'fail' : 'saved');
     if (TK.persistOk === false && !state.persistWarned) {
       state.persistWarned = true;
@@ -2324,6 +2361,14 @@ dialog.modal::backdrop { background: rgba(13, 20, 33, .5); backdrop-filter: blur
 
   Acts['save-test'] = function () {
     saveNow();
+    if (TK.serverMode) {
+      if (typeof TK.serverIdle === 'function') {
+        TK.serverIdle().then(function () {
+          if (!TK.serverLastError) TK.toast('Тест сохранён');
+        });
+      }
+      return;
+    }
     TK.toast('Тест сохранён');
   };
 
